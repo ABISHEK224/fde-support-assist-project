@@ -1,79 +1,8 @@
-import {
-  chatCompletion,
-  cosineSimilarity,
-  createEmbedding,
-  parseEmbedding,
-} from "@/lib/ai";
+import { chatCompletion } from "@/lib/ai";
 import { Policy } from "@/lib/policies";
+import { rankPolicies } from "@/lib/rank-policies";
 import { createSrClient } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
-
-export async function GET(request: Request) {
-  const question = new URL(request.url).searchParams.get("q")?.trim();
-
-  if (!question) {
-    return new NextResponse(
-      JSON.stringify({ error: "Missing question parameter" }),
-      {
-        status: 400,
-        headers: {
-          "Content-Type": "application/json",
-        },
-      },
-    );
-  }
-
-  const supabaseClient = await createSrClient();
-
-  const { data, error } = await supabaseClient
-    .from("policy_passages")
-    .select("*")
-    .order("title");
-
-  if (error) {
-    return new Response(`Error fetching policies: ${error.message}`, {
-      status: 500,
-    });
-  }
-
-  const questionEmbedding = await createEmbedding(question);
-
-  if (data?.length) {
-    const rankedPolicies = data
-      .flatMap((policy) => {
-        const policyEmbedding = parseEmbedding(policy.embedding);
-        if (!policyEmbedding) return [];
-
-        console.log("policyEmbedding length:", policyEmbedding.length);
-        console.log("questionEmbedding length:", questionEmbedding.length);
-
-        return {
-          ...policy,
-          similarity: cosineSimilarity(policyEmbedding, questionEmbedding),
-        };
-      })
-      .sort((a, b) => b.similarity - a.similarity);
-
-    // text-embedding-3-small uses a wider dynamic range than older models (ada-002).
-    // Relevant matches typically score between 0.25 and 0.50, whereas irrelevant text scores near 0.0 - 0.15.
-    const minimumSimilarity = 0.25;
-
-    console.log(
-      "Ranked matches:",
-      rankedPolicies.map((p) => ({ title: p.title, similarity: p.similarity })),
-    );
-
-    if (rankedPolicies[0].similarity < minimumSimilarity) {
-      console.log(
-        `Top match score (${rankedPolicies[0].similarity}) below threshold (${minimumSimilarity})`,
-      );
-      return NextResponse.json({
-        error: "Couldn't find a better policy",
-      });
-    }
-    return NextResponse.json(rankedPolicies[0]);
-  }
-}
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
@@ -112,22 +41,14 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const { data: policyDocs, error } = await supabaseClient
-    .from("policy_passages")
-    .select("id, title, passages, suggested_reply, embedding")
-    .order("title");
+  const result = await rankPolicies(supabaseClient, body.question);
 
-  if (error) {
-    return new Response(`Error fetching policies: ${error.message}`, {
-      status: 500,
-    });
-  }
-  let questionEmbedding;
-  try {
-    questionEmbedding = await createEmbedding(body.question);
-  } catch (error) {
-    console.error("Question embedding failed:", error);
-
+  if (!result.ok) {
+    if (result.stage === "fetch") {
+      return new Response(`Error fetching policies: ${result.message}`, {
+        status: 500,
+      });
+    }
     return NextResponse.json(
       {
         error:
@@ -137,27 +58,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const rankedPolicies = (policyDocs ?? [])
-    .flatMap((policy) => {
-      const policyEmbedding = parseEmbedding(policy.embedding);
-      if (!policyEmbedding) return [];
-
-      return {
-        id: policy.id,
-        title: policy.title,
-        passages: policy.passages,
-        suggestedReply: policy.suggested_reply,
-        similarity: cosineSimilarity(policyEmbedding, questionEmbedding),
-      };
-    })
-    .sort((a, b) => b.similarity - a.similarity);
+  const rankedPolicies = result.ranked;
 
   const minimumSimilarity = 0.36;
-
-  console.log(
-    "POST Ranked matches:",
-    rankedPolicies.map((p) => ({ title: p.title, similarity: p.similarity })),
-  );
 
   if (!rankedPolicies.length) {
     return NextResponse.json(

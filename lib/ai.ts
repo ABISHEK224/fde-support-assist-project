@@ -48,8 +48,6 @@ export const chatCompletion = async (message: string, bestMatch: Policy) => {
     messages,
   });
 
-  console.log("Chats reply:", completion.choices[0].message.content);
-
   return completion.choices[0].message.content;
 };
 

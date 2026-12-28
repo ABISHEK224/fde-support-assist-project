@@ -48,7 +48,6 @@ async function main() {
       if (!embeddedTextArray || embeddedTextArray.length != 1536) {
         throw new Error("Failed to create an embedding");
       }
-      console.log("embed", embeddedTextArray[0], passage);
       const { error: updateError, data } = await supabaseClient
         .from("policy_passages")
         .update({ embedding: embeddedTextArray })
@@ -64,12 +63,6 @@ async function main() {
           `Failed to update passage ${passage.id}: 0 rows affected. RLS may be blocking updates.`,
         );
       }
-
-      console.log(
-        "Text has been embedded for ",
-        passage.id,
-        embeddedTextArray.length,
-      );
     }
   }
 }
